@@ -14,7 +14,15 @@ enum ManagedPhotoAspectRatio {
                   let height = properties[kCGImagePropertyPixelHeight] as? CGFloat else {
                 return false
             }
-            return width > height
+            let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value ?? 1
+            return isLandscape(pixelWidth: width, pixelHeight: height, exifOrientation: orientation)
         }.value
+    }
+
+    static func isLandscape(pixelWidth: CGFloat, pixelHeight: CGFloat, exifOrientation: UInt32) -> Bool {
+        // A portrait JPEG can retain landscape sensor dimensions and use EXIF to rotate it.
+        // Match ImageIO's transformed thumbnail so the composer uses the displayed aspect.
+        let swapsAxes = (5...8).contains(exifOrientation)
+        return swapsAxes ? pixelHeight > pixelWidth : pixelWidth > pixelHeight
     }
 }
