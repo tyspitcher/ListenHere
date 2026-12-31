@@ -16,6 +16,7 @@ final class RecordingCaptureSessionCoordinator: NSObject {
     private var videoInput: AVCaptureDeviceInput?
     private var cameraDevice: AVCaptureDevice?
     private var captureCompletion: ((RecordingPhotoCameraController.CaptureResult) -> Void)?
+    private var captureRotationAngle: CGFloat?
 
     var isAudioRecording: Bool {
         sampleWriter.isRecording
@@ -81,13 +82,14 @@ final class RecordingCaptureSessionCoordinator: NSObject {
     }
 
     func startCamera(
-        onReady: @escaping (RecordingPhotoCameraCapabilities) -> Void,
+        onReady: @escaping (RecordingPhotoCameraCapabilities, AVCaptureDevice) -> Void,
         onFailure: @escaping () -> Void
     ) {
         sessionQueue.async { [self] in
             do {
                 let capabilities = try configureCameraIfNeeded()
-                DispatchQueue.main.async { onReady(capabilities) }
+                guard let cameraDevice else { throw SessionError.noCamera }
+                DispatchQueue.main.async { onReady(capabilities, cameraDevice) }
             } catch {
                 DispatchQueue.main.async { onFailure() }
             }
@@ -106,6 +108,19 @@ final class RecordingCaptureSessionCoordinator: NSObject {
             session.commitConfiguration()
             self.videoInput = nil
             cameraDevice = nil
+            captureRotationAngle = nil
+        }
+    }
+
+    func setCaptureRotationAngle(_ angle: CGFloat) {
+        sessionQueue.async { [self] in
+            captureRotationAngle = angle
+            // AVCapturePhotoOutput stores the rotation in JPEG EXIF, keeping the saved image
+            // upright without rotating image buffers or disturbing microphone samples.
+            if let connection = photoOutput.connection(with: .video),
+               connection.isVideoRotationAngleSupported(angle) {
+                connection.videoRotationAngle = angle
+            }
         }
     }
 
@@ -120,6 +135,11 @@ final class RecordingCaptureSessionCoordinator: NSObject {
             }
 
             captureCompletion = completion
+            if let captureRotationAngle,
+               let connection = photoOutput.connection(with: .video),
+               connection.isVideoRotationAngleSupported(captureRotationAngle) {
+                connection.videoRotationAngle = captureRotationAngle
+            }
             let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
             if photoOutput.supportedFlashModes.contains(flashMode.avFoundationValue) {
                 settings.flashMode = flashMode.avFoundationValue
@@ -234,6 +254,7 @@ final class RecordingCaptureSessionCoordinator: NSObject {
                 session.commitConfiguration()
                 self.videoInput = nil
                 cameraDevice = nil
+                captureRotationAngle = nil
                 continuation.resume()
             }
         }

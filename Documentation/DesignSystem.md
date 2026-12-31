@@ -46,12 +46,14 @@ not intended UI assets.
 - Use full-screen presentation for camera capture and immersive editing. Keep active recording
   visible in the composer's sound tile with a Stop label, stop icon, elapsed timer, and waveform.
   When taking a photo during an active recording, show the same recording status in the full-screen
-  camera and keep its shutter immediately available. Use a solid-black lower control area with
-  discrete lens-style zoom buttons fully above the viewfinder edge, matching the spatial hierarchy
-  of the system camera. Populate those buttons from the active camera's reported lens-transition
+  camera as a small translucent overlay at the top of the viewfinder, and keep its shutter
+  immediately available. Match the system camera's spatial layout: a lower control area in
+  portrait and side controls with a full-height viewfinder in landscape. Keep lens-style zoom
+  buttons on the viewfinder edge. Populate them from the active camera's reported lens-transition
   and native-resolution factors; never assume a fixed model or lens count. Support pinch-to-zoom,
   tap-to-focus with a visible yellow reticle and automatic exposure at that point, supported flash
-  modes, and a clear **Retake** or **Use Photo** review step.
+  modes, and a clear **Retake** or **Use Photo** review step. Keep the preview and saved photo
+  upright as the device rotates.
   Keep controls inside the safe area and suppress the shutter sound while recording wherever the
   device and local rules permit it. After accepting a photo, keep a discoverable remove action in
   the composer so the person can take another without stopping the recording.

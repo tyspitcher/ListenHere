@@ -72,6 +72,7 @@ struct RecordingPhotoCameraPreview: UIViewRepresentable {
         let view = RecordingPhotoPreviewView()
         view.previewLayer.session = camera.session
         view.previewLayer.videoGravity = .resizeAspectFill
+        camera.attachPreviewLayer(view.previewLayer)
         view.onFocusPoint = camera.focus
         view.onPinchZoom = { scale in
             camera.changeZoom(by: scale, completion: onZoomChanged)
@@ -80,6 +81,7 @@ struct RecordingPhotoCameraPreview: UIViewRepresentable {
     }
 
     func updateUIView(_ view: RecordingPhotoPreviewView, context _: Context) {
+        camera.attachPreviewLayer(view.previewLayer)
         view.onFocusPoint = camera.focus
         view.onPinchZoom = { scale in
             camera.changeZoom(by: scale, completion: onZoomChanged)
@@ -96,6 +98,9 @@ final class RecordingPhotoCameraController {
     var session: AVCaptureSession { coordinator.session }
 
     private let coordinator: RecordingCaptureSessionCoordinator
+    private weak var previewLayer: AVCaptureVideoPreviewLayer?
+    private var rotationObserver: RecordingPhotoRotationObserver?
+    private var cameraDevice: AVCaptureDevice?
 
     init(coordinator: RecordingCaptureSessionCoordinator) {
         self.coordinator = coordinator
@@ -105,11 +110,42 @@ final class RecordingPhotoCameraController {
         onReady: @escaping (RecordingPhotoCameraCapabilities) -> Void,
         onFailure: @escaping () -> Void
     ) {
-        coordinator.startCamera(onReady: onReady, onFailure: onFailure)
+        coordinator.startCamera(onReady: { [weak self] capabilities, device in
+            guard let self else { return }
+            cameraDevice = device
+            startObservingRotation()
+            onReady(capabilities)
+        }, onFailure: onFailure)
     }
 
     func stop() {
+        stopObservingRotation()
         coordinator.stopCamera()
+    }
+
+    func attachPreviewLayer(_ layer: AVCaptureVideoPreviewLayer) {
+        guard previewLayer !== layer else { return }
+        previewLayer = layer
+        startObservingRotation()
+    }
+
+    func stopObservingRotation() {
+        rotationObserver = nil
+        previewLayer = nil
+        cameraDevice = nil
+    }
+
+    private func startObservingRotation() {
+        guard let cameraDevice, let previewLayer else { return }
+        // The coordinator observes physical device rotation, not the SwiftUI layout. Preview
+        // and capture need separate angles so the viewfinder and saved JPEG both stay upright.
+        rotationObserver = RecordingPhotoRotationObserver(
+            device: cameraDevice,
+            previewLayer: previewLayer,
+            onCaptureAngle: { [weak coordinator] angle in
+                coordinator?.setCaptureRotationAngle(angle)
+            }
+        )
     }
 
     func capturePhoto(
@@ -129,6 +165,43 @@ final class RecordingPhotoCameraController {
 
     func changeZoom(by scale: CGFloat, completion: @escaping (Double) -> Void) {
         coordinator.changeZoom(by: scale, completion: completion)
+    }
+}
+
+private final class RecordingPhotoRotationObserver {
+    private let coordinator: AVCaptureDevice.RotationCoordinator
+    private var observations: [NSKeyValueObservation] = []
+
+    init(
+        device: AVCaptureDevice,
+        previewLayer: AVCaptureVideoPreviewLayer,
+        onCaptureAngle: @escaping (CGFloat) -> Void
+    ) {
+        coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: previewLayer)
+
+        let updatePreview: (CGFloat) -> Void = { [weak previewLayer] angle in
+            guard let connection = previewLayer?.connection,
+                  connection.isVideoRotationAngleSupported(angle) else { return }
+            connection.videoRotationAngle = angle
+        }
+
+        updatePreview(coordinator.videoRotationAngleForHorizonLevelPreview)
+        onCaptureAngle(coordinator.videoRotationAngleForHorizonLevelCapture)
+
+        // AVFoundation delivers these KVO changes on the main queue. Retain observations for
+        // the camera view's lifetime and invalidate them when it leaves the screen.
+        observations = [
+            coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: .new) { value, change in
+                if let angle = change.newValue { updatePreview(angle) }
+            },
+            coordinator.observe(\.videoRotationAngleForHorizonLevelCapture, options: .new) { value, change in
+                if let angle = change.newValue { onCaptureAngle(angle) }
+            }
+        ]
+    }
+
+    deinit {
+        observations.forEach { $0.invalidate() }
     }
 }
 

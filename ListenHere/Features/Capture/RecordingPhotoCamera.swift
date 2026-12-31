@@ -4,13 +4,22 @@ import AVFoundation
 import SwiftUI
 import UIKit
 
-struct RecordingPhotoCamera: View {
-    private enum CameraLayout {
-        static let zoomControlDiameter: CGFloat = 44
-        static let zoomRowClearance: CGFloat = zoomControlDiameter + 8
-        static let liveControlPanelHeight: CGFloat = 190
-    }
+enum RecordingCameraLayout {
+    static let zoomControlDiameter: CGFloat = 44
+    static let zoomRowClearance: CGFloat = zoomControlDiameter + 8
+    static let shutterDiameter: CGFloat = 72
+    static let landscapeLeadingRailWidth: CGFloat = 96
+    static let landscapeTrailingRailWidth: CGFloat = 128
 
+    static func landscapeViewfinderWidth(availableWidth: CGFloat, availableHeight: CGFloat) -> CGFloat {
+        min(
+            max(0, availableWidth - landscapeLeadingRailWidth - landscapeTrailingRailWidth),
+            availableHeight * 4 / 3
+        )
+    }
+}
+
+struct RecordingPhotoCamera: View {
     let recordingViewModel: VoiceRecordingViewModel
     let onPhotoCaptured: (CapturedPhoto) -> Void
     let onCancel: () -> Void
@@ -40,20 +49,14 @@ struct RecordingPhotoCamera: View {
     }
 
     var body: some View {
-        ZStack {
-            cameraSurface
-        }
-        .background(.black)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            topBar
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if capturedPhoto == nil {
-                liveCameraControls
+        GeometryReader { geometry in
+            if geometry.size.width > geometry.size.height {
+                landscapeCamera(availableSize: geometry.size)
             } else {
-                reviewControls
+                portraitCamera
             }
         }
+        .background(.black)
         .task {
             camera.start(
                 onReady: cameraDidBecomeReady,
@@ -61,6 +64,7 @@ struct RecordingPhotoCamera: View {
             )
         }
         .onDisappear {
+            camera.stopObservingRotation()
             // Accepting a photo dismisses this full-screen view. Releasing the camera graph at
             // that exact point can interrupt microphone sample delivery, so keep the shared
             // session configured until the ambient recording itself ends. Cancel still releases
@@ -69,6 +73,65 @@ struct RecordingPhotoCamera: View {
                 camera.stop()
             }
         }
+    }
+
+    private var portraitCamera: some View {
+        cameraSurface
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .top) { recordingStatus.padding(.top, 60) }
+            .overlay(alignment: .top) {
+                HStack {
+                    cancelButton
+                    Spacer()
+                    flashButton
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if capturedPhoto == nil { liveCameraControls }
+                else { reviewControls }
+            }
+    }
+
+    private func landscapeCamera(availableSize: CGSize) -> some View {
+        HStack(spacing: 0) {
+            flashButton
+                .frame(width: RecordingCameraLayout.landscapeLeadingRailWidth)
+
+            cameraSurface
+                .frame(
+                    width: RecordingCameraLayout.landscapeViewfinderWidth(
+                        availableWidth: availableSize.width,
+                        availableHeight: availableSize.height
+                    ),
+                    height: availableSize.height
+                )
+                .clipped()
+                .overlay(alignment: .top) { recordingStatus.padding(.top, 8) }
+                .overlay(alignment: .trailing) {
+                    if capturedPhoto == nil, capabilities.zoomOptions.count > 1 {
+                        landscapeZoomControls.padding(.trailing, 8)
+                    }
+                }
+
+            VStack(spacing: 12) {
+                Spacer(minLength: 0)
+                if capturedPhoto == nil {
+                    shutterButton
+                } else {
+                    Button("Retake", action: retakePhoto)
+                        .buttonStyle(.bordered)
+                        .tint(.white)
+                    Button("Use Photo", action: usePhoto)
+                        .buttonStyle(.borderedProminent)
+                }
+                Spacer(minLength: 0)
+                cancelButton
+            }
+            .frame(width: RecordingCameraLayout.landscapeTrailingRailWidth)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     @ViewBuilder
@@ -80,55 +143,48 @@ struct RecordingPhotoCamera: View {
                 .scaledToFit()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.black)
-                .ignoresSafeArea()
                 .accessibilityLabel("Photo preview")
         } else {
             RecordingPhotoCameraPreview(
                 camera: camera,
                 onZoomChanged: { zoomFactor = $0 }
             )
-            .ignoresSafeArea()
             .accessibilityLabel("Camera preview")
             .accessibilityHint("Tap to focus or pinch to zoom.")
         }
     }
 
-    private var topBar: some View {
-        HStack(spacing: 12) {
-            Button("Cancel", action: onCancel)
-                .buttonStyle(.plain)
-                .foregroundStyle(.white)
-                .frame(width: 100, height: 44, alignment: .leading)
+    private var cancelButton: some View {
+        Button("Cancel", action: onCancel)
+            .buttonStyle(.plain)
+            .foregroundStyle(.white)
+            .frame(minWidth: 44, minHeight: 44)
+            .padding(8)
+            .background(.black.opacity(0.5), in: .capsule)
+    }
 
-            recordingStatus
-                .frame(maxWidth: .infinity)
-                .layoutPriority(1)
-
-            if capturedPhoto == nil, capabilities.supportsFlash {
-                Menu("Flash, \(flashMode.title)", systemImage: flashMode.systemImage) {
-                    Picker("Flash", selection: $flashMode) {
-                        ForEach(capabilities.flashModes) { mode in
-                            Label(mode.title, systemImage: mode.systemImage)
-                                .tag(mode)
-                        }
+    @ViewBuilder
+    private var flashButton: some View {
+        if capturedPhoto == nil, capabilities.supportsFlash {
+            Menu("Flash, \(flashMode.title)", systemImage: flashMode.systemImage) {
+                Picker("Flash", selection: $flashMode) {
+                    ForEach(capabilities.flashModes) { mode in
+                        Label(mode.title, systemImage: mode.systemImage).tag(mode)
                     }
                 }
-                .labelStyle(.iconOnly)
-                .frame(width: 44, height: 44)
-                .tint(.white)
-            } else {
-                Color.clear
-                    .frame(width: 44, height: 44)
             }
+            .labelStyle(.iconOnly)
+            .frame(width: 44, height: 44)
+            .tint(.white)
+            .background(.black.opacity(0.5), in: .circle)
+        } else {
+            Color.clear.frame(width: 44, height: 44)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(.black)
     }
 
     private var recordingStatus: some View {
         Label(
-            "Recording \(recordingViewModel.elapsedDescription)",
+            "Audio Recording \(recordingViewModel.elapsedDescription)",
             systemImage: "record.circle.fill"
         )
         .font(.subheadline.weight(.semibold))
@@ -151,55 +207,68 @@ struct RecordingPhotoCamera: View {
                 zoomControls
                     // The system-camera-style zoom row belongs in the live preview, not on the
                     // black shutter panel. Keep one control diameter plus breathing room clear.
-                    .offset(y: -CameraLayout.zoomRowClearance)
+                    .offset(y: -RecordingCameraLayout.zoomRowClearance)
             }
 
-            Button(action: capturePhoto) {
-                Circle()
-                    .fill(.white)
-                    .frame(width: 72, height: 72)
-                    .overlay {
-                        Circle()
-                            .stroke(.black.opacity(0.35), lineWidth: 3)
-                            .padding(5)
-                    }
-                    .overlay {
-                        if isCapturing {
-                            ProgressView()
-                                .tint(.black)
-                        }
-                    }
-            }
-            .buttonStyle(.plain)
-            .disabled(isCameraReady == false || isCapturing)
-            .padding(.top, 54)
-            .accessibilityLabel("Take Photo While Recording")
-            .accessibilityHint("Captures a photo and keeps ambient sound recording.")
+            shutterButton.padding(.top, 32)
         }
         .foregroundStyle(.white)
-        .frame(height: CameraLayout.liveControlPanelHeight)
+        .frame(height: 128)
         .background(.black)
+    }
+
+    private var shutterButton: some View {
+        Button(action: capturePhoto) {
+            Circle()
+                .fill(.white)
+                .frame(
+                    width: RecordingCameraLayout.shutterDiameter,
+                    height: RecordingCameraLayout.shutterDiameter
+                )
+                .overlay {
+                    Circle().stroke(.black.opacity(0.35), lineWidth: 3).padding(5)
+                }
+                .overlay {
+                    if isCapturing { ProgressView().tint(.black) }
+                }
+        }
+        .buttonStyle(.plain)
+        .disabled(isCameraReady == false || isCapturing)
+        .accessibilityLabel("Take Photo While Recording")
+        .accessibilityHint("Captures a photo and keeps ambient sound recording.")
     }
 
     private var zoomControls: some View {
         HStack(spacing: 12) {
             ForEach(capabilities.zoomOptions) { option in
-                Button(option.label) {
-                    selectZoom(option)
-                }
-                .font(.subheadline.monospacedDigit().bold())
-                .foregroundStyle(isSelected(option) ? .yellow : .white)
-                .frame(
-                    width: CameraLayout.zoomControlDiameter,
-                    height: CameraLayout.zoomControlDiameter
-                )
-                .background(.black.opacity(0.55), in: .circle)
-                .accessibilityLabel("Zoom \(option.label)")
-                .accessibilityAddTraits(isSelected(option) ? .isSelected : [])
+                zoomButton(for: option)
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Camera zoom")
+    }
+
+    private var landscapeZoomControls: some View {
+        VStack(spacing: 8) {
+            ForEach(capabilities.zoomOptions) { option in
+                zoomButton(for: option)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Camera zoom")
+    }
+
+    private func zoomButton(for option: RecordingCameraZoomOption) -> some View {
+        Button(option.label) { selectZoom(option) }
+            .font(.subheadline.monospacedDigit().bold())
+            .foregroundStyle(isSelected(option) ? .yellow : .white)
+            .frame(
+                width: RecordingCameraLayout.zoomControlDiameter,
+                height: RecordingCameraLayout.zoomControlDiameter
+            )
+            .background(.black.opacity(0.55), in: .circle)
+            .accessibilityLabel("Zoom \(option.label)")
+            .accessibilityAddTraits(isSelected(option) ? .isSelected : [])
     }
 
     private var reviewControls: some View {
